@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MapPin, Calendar, Plus, Edit, Trash2, ClipboardList, ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
+import { animalWeightDescription, formatAnimalWeight, type FieldAnimalWeight } from "@/lib/animalWeight";
 import {
   Table,
   TableBody,
@@ -18,6 +19,7 @@ interface Field {
   capacity?: number;
   currentCount: number;
   assignedCount: number;
+  animalWeight?: FieldAnimalWeight;
   acres?: number | string | null;
   certifiedOrganic?: boolean | null;
   haySummary?: {
@@ -97,6 +99,11 @@ export function PropertyWithFields({
 }: PropertyWithFieldsProps) {
   const [fieldsExpanded, setFieldsExpanded] = useState(false);
   const totalAnimals = property.fields.reduce((sum, field) => sum + field.currentCount, 0);
+  const animalWeight = property.fields.reduce((total, field) => ({
+    totalWeightLbs: total.totalWeightLbs + (field.animalWeight?.totalWeightLbs ?? 0),
+    estimatedCount: total.estimatedCount + (field.animalWeight?.estimatedCount ?? 0),
+    recordedCount: total.recordedCount + (field.animalWeight?.recordedCount ?? 0),
+  }), { totalWeightLbs: 0, estimatedCount: 0, recordedCount: 0 });
   const totalAssignedAnimals = property.fields.reduce((sum, field) => sum + field.assignedCount, 0);
   const totalCapacity = property.fields.reduce((sum, field) => sum + (field.capacity || 0), 0);
   const totalAcres = property.fields.reduce((sum, field) => {
@@ -195,6 +202,16 @@ export function PropertyWithFields({
                 {totalAnimals}
               </p>
             </div>
+            {totalAnimals > 0 && animalWeight.totalWeightLbs > 0 && (
+              <div title={animalWeightDescription(animalWeight)}>
+                <p className="text-muted-foreground">
+                  {animalWeight.estimatedCount > 0 ? "Est. Live Weight" : "Live Weight"}
+                </p>
+                <p className="font-semibold text-lg" data-testid={`text-animal-weight-${property.id}`}>
+                  {formatAnimalWeight(animalWeight.totalWeightLbs)}
+                </p>
+              </div>
+            )}
             {(property.hayTotals?.dryHayBales ?? 0) > 0 && (
               <div>
                 <p className="text-muted-foreground">Total Dry Hay Bales</p>
@@ -270,6 +287,7 @@ export function PropertyWithFields({
                 <TableRow>
                   <TableHead>Field Name</TableHead>
                   <TableHead>Animals</TableHead>
+                  <TableHead>Live Weight</TableHead>
                   <TableHead>Capacity</TableHead>
                   <TableHead>Acres</TableHead>
                   <TableHead>Organic</TableHead>
@@ -314,6 +332,20 @@ export function PropertyWithFields({
 
                       <TableCell className="font-mono" data-testid={`text-current-count-${field.id}`}>
                         {field.currentCount}
+                      </TableCell>
+                      <TableCell
+                        className="font-mono whitespace-nowrap"
+                        title={field.animalWeight ? animalWeightDescription(field.animalWeight) : undefined}
+                        data-testid={`text-animal-weight-${field.id}`}
+                      >
+                        {field.currentCount > 0 && field.animalWeight ? (
+                          <>
+                            {formatAnimalWeight(field.animalWeight.totalWeightLbs)}
+                            {field.animalWeight.estimatedCount > 0 && (
+                              <span className="ml-1 font-sans text-xs text-muted-foreground">est.</span>
+                            )}
+                          </>
+                        ) : "-"}
                       </TableCell>
                       <TableCell className="font-mono">
                         {field.capacity || '-'}

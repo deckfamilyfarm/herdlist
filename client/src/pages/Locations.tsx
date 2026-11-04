@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import type { Property, Field, Animal, FieldHaySummary } from "@shared/schema";
+import type { Property, Field, Animal, FieldHaySummary, SlaughterRecord } from "@shared/schema";
+import { summarizeFieldAnimalWeights } from "@/lib/animalWeight";
 import { useMemo, useState } from "react";
 
 const formatTotalAcres = (value: number) =>
@@ -44,6 +45,10 @@ export default function Locations() {
     queryKey: ['/api/animals'],
   });
 
+  const { data: weightRecords = [], isLoading: weightsLoading } = useQuery<SlaughterRecord[]>({
+    queryKey: ['/api/slaughter-records'],
+  });
+
   const { data: haySummaries = [] } = useQuery<FieldHaySummary[]>({
     queryKey: [`/api/hay-records?year=${currentYear}`],
   });
@@ -78,6 +83,7 @@ export default function Locations() {
 
   const propertiesWithFields = useMemo(() => {
     const haySummaryByFieldId = new Map(haySummaries.map((summary) => [summary.fieldId, summary]));
+    const animalWeightByFieldId = summarizeFieldAnimalWeights(animals, weightRecords);
 
     return properties.map(property => {
       const propertyFields = fields.filter(field => field.propertyId === property.id);
@@ -115,6 +121,7 @@ export default function Locations() {
           capacity: field.capacity ?? undefined,
           currentCount,
           assignedCount,
+          animalWeight: animalWeightByFieldId.get(field.id),
           haySummary: haySummaryByFieldId.get(field.id),
         };
       });
@@ -130,7 +137,7 @@ export default function Locations() {
         fields: fieldsWithCount,
       };
     });
-  }, [properties, fields, animals, haySummaries]);
+  }, [properties, fields, animals, haySummaries, weightRecords]);
 
   const totalAcres = useMemo(() => {
     return fields.reduce((sum, field) => {
@@ -218,7 +225,7 @@ export default function Locations() {
     setRecordsDialogOpen(true);
   };
 
-  if (propertiesLoading || fieldsLoading || animalsLoading) {
+  if (propertiesLoading || fieldsLoading || animalsLoading || weightsLoading) {
     return (
       <div className="flex items-center justify-center h-64">
         <p className="text-muted-foreground">Loading locations...</p>
