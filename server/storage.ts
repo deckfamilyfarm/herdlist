@@ -3,6 +3,7 @@ import { saveMovementHistory } from "./movementHistory";
 import type { HistoryEntry, HistoryCorrection } from "../shared/movementHistory";
 import type { LocationChange } from "../shared/animalLocations";
 import { locationToday } from "../shared/animalLocations";
+import { slaughterUndoSchema, type SlaughterUndo } from "../shared/slaughterUndo";
 import { isServiceDate } from "../shared/grazingServices";
 import { locationProblem, recordLocationChange, requireAnimalLocation, requireInitialLocationDate } from "./animalLocations";
 import { eq, sql, and, or, gte, desc, inArray } from "drizzle-orm";
@@ -521,6 +522,7 @@ export interface IStorage {
   getAllSlaughterRecords(): Promise<SlaughterRecord[]>;
   getSlaughterRecordById(id: string): Promise<SlaughterRecord | undefined>;
   deleteSlaughterRecord(id: string): Promise<void>;
+  undoSlaughterRecord(id: string, input: SlaughterUndo): Promise<Animal>;
 
   // Bulk updates
   moveAnimalsToField(
@@ -1977,6 +1979,66 @@ export class DatabaseStorage implements IStorage {
 
   async deleteSlaughterRecord(id: string): Promise<void> {
     await db.delete(slaughterRecords).where(eq(slaughterRecords.id, id));
+  }
+
+  async undoSlaughterRecord(id: string, input: SlaughterUndo): Promise<Animal> {
+    const data = slaughterUndoSchema.parse(input);
+    return db.transaction(async (tx) => {
+      let original: SlaughterRecord | undefined;
+      try {
+        [original] = await tx.select().from(slaughterRecords).where(eq(slaughterRecords.id, id)).for("update");
+      } catch (error) {
+        if (!isMissingSlaughterColumnError(error)) throw error;
+        // Keep undo available on the legacy schema supported by record creation.
+        const [legacy] = await tx.select({
+          id: slaughterRecords.id, animalId: slaughterRecords.animalId,
+          slaughterDate: slaughterRecords.slaughterDate, ageMonths: slaughterRecords.ageMonths,
+          liveWeight: slaughterRecords.liveWeight, hangingWeight: slaughterRecords.hangingWeight,
+          processor: slaughterRecords.processor, createdAt: slaughterRecords.createdAt,
+        }).from(slaughterRecords).where(eq(slaughterRecords.id, id)).for("update");
+        if (legacy) original = mapSlaughterRow(legacy);
+      }
+      if (!original) throw locationProblem(404, "This slaughter/sold record no longer exists. Refresh the list.");
+      const record = mapSlaughterRow(original);
+      const recordDay = new Date(record.slaughterDate).toISOString().slice(0, 10);
+      if (record.animalId !== data.expected.animalId || recordDay !== data.expected.slaughterDate ||
+          record.recordType !== data.expected.recordType)
+        throw locationProblem(409, "This slaughter/sold record changed. Refresh and review before undoing it.");
+
+      const [animal] = await tx.select().from(animals).where(eq(animals.id, record.animalId)).for("update");
+      if (!animal) throw locationProblem(404, "Animal no longer exists.");
+      if (animal.status !== data.expected.status || animal.currentFieldId !== data.expected.currentFieldId)
+        throw locationProblem(409, "The animal changed since you opened this record. Refresh and review before undoing it.");
+      if (!["slaughtered", "sold", "active"].includes(animal.status))
+        throw locationProblem(409, "Review this animal's status before restoring it to the active herd.");
+      const otherRecords = await tx.select({ id: slaughterRecords.id }).from(slaughterRecords)
+        .where(eq(slaughterRecords.animalId, animal.id)).for("update");
+      if (otherRecords.some((other) => other.id !== id))
+        throw locationProblem(409, "This animal has another slaughter/sold record. Review those records before restoring it.");
+
+      await requireAnimalLocation(tx, "active", data.currentFieldId);
+      const date = requireInitialLocationDate(data.locationDate, animal.dateOfBirth);
+      const [latest] = await tx.select().from(movements).where(eq(movements.animalId, animal.id))
+        .orderBy(desc(movements.movementDate), desc(movements.createdAt), desc(movements.id)).limit(1).for("update");
+      if (latest && data.locationDate < latest.movementDate.toISOString().slice(0, 10))
+        throw locationProblem(409, "This location date precedes the latest movement. Review movement history before restoring the animal.");
+      if (animal.currentFieldId && latest && animal.currentFieldId !== latest.toFieldId)
+        throw locationProblem(409, "The current location and movement history disagree. Correct movement history before restoring the animal.");
+      if (!latest || latest.toFieldId !== data.currentFieldId) {
+        await recordLocationChange(tx, animal.id, latest?.toFieldId ?? animal.currentFieldId,
+          data.currentFieldId, date, "Location confirmed when undoing a mistaken slaughter/sold record");
+      }
+
+      await tx.delete(slaughterRecords).where(eq(slaughterRecords.id, id));
+      await tx.update(animals).set({ status: "active", inactiveSince: null, currentFieldId: data.currentFieldId })
+        .where(eq(animals.id, animal.id));
+      await tx.insert(notes).values({
+        id: crypto.randomUUID(), animalId: animal.id, noteDate: new Date(`${locationToday()}T00:00:00Z`),
+        note: `Undid mistaken ${record.recordType} record dated ${recordDay}. Restored Active at field ${data.currentFieldId}; location confirmed as of ${data.locationDate}.${data.reason ? ` Reason: ${data.reason}.` : ""} Original record: ${JSON.stringify(record)}`,
+      });
+      const [restored] = await tx.select().from(animals).where(eq(animals.id, animal.id));
+      return { ...restored, polled: normalizePolledStatus(restored.polled) } as Animal;
+    });
   }
 
   // ---------- Notes ----------

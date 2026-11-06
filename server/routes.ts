@@ -73,6 +73,7 @@ import { z } from "zod";
 import { historyEntrySchema, historyCorrectionSchema } from "../shared/movementHistory";
 import { locationChangeSchema, locationDateSchema, locationToday } from "../shared/animalLocations";
 import { requireInitialLocationDate } from "./animalLocations";
+import { slaughterUndoSchema } from "../shared/slaughterUndo";
 import { grazingServiceRoutes } from "./grazingServiceRoutes";
 import { readAnimalIssues } from "./animalIssueSource";
 import { pool } from "./db";
@@ -1381,6 +1382,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(204).send();
     } catch (error: any) {
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/slaughter-records/:id/undo", isAdmin, async (req, res) => {
+    try {
+      const input = slaughterUndoSchema.parse(req.body);
+      res.json(await storage.undoSlaughterRecord(req.params.id, input));
+    } catch (error: any) {
+      res.status(error instanceof z.ZodError ? 400 : error.statusCode || 500)
+        .json({ message: error.message });
     }
   });
 

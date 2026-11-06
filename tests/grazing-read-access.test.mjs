@@ -33,6 +33,11 @@ test("grazing reads accept verified Timesheets tokens and admin sessions while w
           getUser: async () => ({ id: 'admin', isAdmin: 'yes' }),
           getAllFields: async () => [{ id: 'pasture', name: 'Pond Field' }],
           getAllMovements: async () => [], getAllSlaughterRecords: async () => [],
+          undoSlaughterRecord: async (id, input) => {
+            if (id === 'stale') throw Object.assign(new Error('Changed since opened'), { statusCode: 409 });
+            if (id === 'absent') throw Object.assign(new Error('Not found'), { statusCode: 404 });
+            return { id: input.expected.animalId, status: 'active', currentFieldId: input.currentFieldId };
+          },
           createHistoricalMovement: async (animalId, entry) => ({ animalId, ...entry }),
           correctHistoricalMovement: async (id, correction) => {
             if (id === 'stale') throw Object.assign(new Error('Changed since opened'), { statusCode: 409 });
@@ -108,5 +113,21 @@ test("grazing reads accept verified Timesheets tokens and admin sessions while w
     assert.equal((await fetch(base + "/api/movements/stale", {
       method: "PUT", headers: { "Content-Type": "application/json", "x-fixture-admin": "yes" }, body: JSON.stringify({ entry, expected: entry }),
     })).status, 409);
+    const undoBody = { currentFieldId: "pasture", locationDate: "2026-10-01", expected: {
+      animalId: "animal", slaughterDate: "2026-09-01", recordType: "slaughtered", status: "slaughtered", currentFieldId: null,
+    } };
+    const undo = (id, body, headers = {}) => fetch(`${base}/api/slaughter-records/${id}/undo`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
+    });
+    assert.equal((await undo("record", undoBody)).status, 401);
+    assert.equal((await undo("record", undoBody, { Authorization: `Bearer ${valid}` })).status, 401);
+    const admin = { "x-fixture-admin": "yes" };
+    const restored = await undo("record", undoBody, admin);
+    assert.equal(restored.status, 200);
+    assert.deepEqual(await restored.json(), { id: "animal", status: "active", currentFieldId: "pasture" });
+    assert.equal((await undo("record", { ...undoBody, currentFieldId: "" }, admin)).status, 400);
+    assert.equal((await undo("record", { ...undoBody, locationDate: "2026-02-30" }, admin)).status, 400);
+    assert.equal((await undo("stale", undoBody, admin)).status, 409);
+    assert.equal((await undo("absent", undoBody, admin)).status, 404);
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });

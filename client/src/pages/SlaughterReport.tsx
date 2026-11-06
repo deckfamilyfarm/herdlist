@@ -2,6 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Command,
@@ -27,7 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Check, ChevronsUpDown, FileDown, Plus } from "lucide-react";
+import { Check, ChevronsUpDown, FileDown, Plus, Undo2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   Dialog,
@@ -39,7 +40,9 @@ import {
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import type { SlaughterRecord, InsertSlaughterRecord, Animal } from "@shared/schema";
+import type { SlaughterRecord, InsertSlaughterRecord, Animal, Field, Property } from "@shared/schema";
+import { locationToday } from "@shared/animalLocations";
+import { slaughterUndoSchema, type SlaughterUndo } from "@shared/slaughterUndo";
 
 type RecordType = "slaughtered" | "sold";
 
@@ -102,6 +105,10 @@ export default function SlaughterReport() {
   const [formData, setFormData] = useState<SlaughterFormData>(createEmptyFormData());
   const [animalPickerOpen, setAnimalPickerOpen] = useState(false);
   const [animalSearch, setAnimalSearch] = useState("");
+  const [undoTarget, setUndoTarget] = useState<{ record: SlaughterRecord; expected: SlaughterUndo["expected"] } | null>(null);
+  const [restoreFieldId, setRestoreFieldId] = useState("");
+  const [restoreDate, setRestoreDate] = useState(locationToday);
+  const [undoReason, setUndoReason] = useState("");
 
   const isEditing = editingRecordId !== null;
 
@@ -112,6 +119,17 @@ export default function SlaughterReport() {
   const { data: animals = [] } = useQuery<Animal[]>({
     queryKey: ["/api/animals"],
   });
+
+  const { data: fields = [], isLoading: fieldsLoading, error: fieldsError } = useQuery<Field[]>({
+    queryKey: ["/api/fields"], enabled: !!undoTarget,
+  });
+  const { data: properties = [] } = useQuery<Property[]>({
+    queryKey: ["/api/properties"], enabled: !!undoTarget,
+  });
+  const restoreFields = useMemo(() => fields
+    .filter((field) => field.name.trim().toLowerCase() !== "missing")
+    .map((field) => ({ ...field, label: `${properties.find((property) => property.id === field.propertyId)?.name ?? ""} — ${field.name}`.replace(/^ — /, "") }))
+    .sort((a, b) => a.label.localeCompare(b.label)), [fields, properties]);
 
   const availableAnimals = useMemo(
     () =>
@@ -151,6 +169,9 @@ export default function SlaughterReport() {
     queryClient.invalidateQueries({ queryKey: ["/api/animals"] });
     queryClient.invalidateQueries({ queryKey: ["/api/dashboard/stats"] });
     queryClient.invalidateQueries({ queryKey: ["/api/dashboard/property-counts"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/reports/animal-issues"] });
+    queryClient.invalidateQueries({ predicate: (query) =>
+      String(query.queryKey[0]).startsWith("/api/grazing-services/report?") });
   };
 
   const createSlaughterRecordMutation = useMutation({
@@ -196,6 +217,52 @@ export default function SlaughterReport() {
       });
     },
   });
+
+  const undoMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: SlaughterUndo }) => {
+      const res = await apiRequest("POST", `/api/slaughter-records/${id}/undo`, data);
+      return res.json();
+    },
+    onSuccess: (_animal, { data }) => {
+      invalidateAfterSave();
+      queryClient.invalidateQueries({ queryKey: ["/api/notes/animal", data.expected.animalId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/movements/animal", data.expected.animalId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/movements/recent"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/movements"] });
+      setUndoTarget(null);
+      toast({ title: "Animal restored", description: "The mistaken record was removed and the animal is active again." });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Could not restore animal", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const openUndoDialog = (record: SlaughterRecord) => {
+    const animal = animals.find((value) => value.id === record.animalId);
+    if (!animal) return;
+    resetDialog();
+    setUndoTarget({ record, expected: {
+      animalId: record.animalId, slaughterDate: toDateInputValue(record.slaughterDate),
+      recordType: getRecordType(record), status: animal.status, currentFieldId: animal.currentFieldId,
+    } });
+    setRestoreFieldId(animal.currentFieldId || "");
+    setRestoreDate(locationToday());
+    setUndoReason("");
+  };
+
+  const handleUndo = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!undoTarget || undoMutation.isPending) return;
+    const parsed = slaughterUndoSchema.safeParse({
+      currentFieldId: restoreFieldId, locationDate: restoreDate, reason: undoReason,
+      expected: undoTarget.expected,
+    });
+    if (!parsed.success) {
+      toast({ title: "Location required", description: "Choose the animal's current location and a valid effective date.", variant: "destructive" });
+      return;
+    }
+    undoMutation.mutate({ id: undoTarget.record.id, data: parsed.data });
+  };
 
   const handleDialogOpenChange = (open: boolean) => {
     if (!open) {
@@ -386,6 +453,7 @@ export default function SlaughterReport() {
                   <TableHead>Yield %</TableHead>
                   <TableHead>Processor / Buyer</TableHead>
                   <TableHead>Price / lb</TableHead>
+                  <TableHead>Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -442,6 +510,16 @@ export default function SlaughterReport() {
                         {type === "sold" && record.pricePerLb
                           ? `$${record.pricePerLb}`
                           : "-"}
+                      </TableCell>
+                      <TableCell>
+                        <Button type="button" variant="outline" size="sm"
+                          disabled={!animals.some((animal) => animal.id === record.animalId)}
+                          onClick={(event) => { event.stopPropagation(); openUndoDialog(record); }}
+                          aria-label={`Undo ${type === "sold" ? "sale" : "slaughter"} for ${getAnimalLabel(record.animalId)}`}
+                          data-testid={`button-undo-slaughter-${record.id}`}>
+                          <Undo2 className="h-4 w-4 mr-2" />
+                          Undo {type === "sold" ? "sale" : "slaughter"}
+                        </Button>
                       </TableCell>
                     </TableRow>
                   );
@@ -634,6 +712,14 @@ export default function SlaughterReport() {
             )}
 
             <div className="flex justify-end gap-2 pt-4">
+              {isEditing && <Button type="button" variant="outline" className="mr-auto"
+                disabled={isSaving || !animals.some((animal) => animal.id === formData.animalId)}
+                onClick={() => {
+                  const record = slaughterRecords.find((value) => value.id === editingRecordId);
+                  if (record) openUndoDialog(record);
+                }} data-testid="button-undo-record">
+                Undo record
+              </Button>}
               <Button
                 type="button"
                 variant="outline"
@@ -644,6 +730,51 @@ export default function SlaughterReport() {
               </Button>
               <Button type="submit" disabled={isSaving} data-testid="button-submit">
                 {isEditing ? "Save Changes" : "Add Record"}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!undoTarget} onOpenChange={(open) => { if (!open && !undoMutation.isPending) setUndoTarget(null); }}>
+        <DialogContent className="max-w-md" data-testid="dialog-undo-slaughter">
+          <DialogHeader>
+            <DialogTitle>Undo {undoTarget?.expected.recordType === "sold" ? "sale" : "slaughter"}</DialogTitle>
+            <DialogDescription>
+              Remove the mistaken {undoTarget?.expected.recordType === "sold" ? "sale" : "slaughter"} entry for {undoTarget ? getAnimalLabel(undoTarget.record.animalId) : ""} dated {undoTarget?.expected.slaughterDate} and return the animal to the active herd. A correction note will be kept.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleUndo} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="restore-location">Current location *</Label>
+              <Select value={restoreFieldId} onValueChange={setRestoreFieldId} disabled={undoMutation.isPending || fieldsLoading}>
+                <SelectTrigger id="restore-location" data-testid="select-restore-location" aria-required="true">
+                  <SelectValue placeholder={fieldsLoading ? "Loading locations…" : "Choose current location"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {restoreFields.map((field) => <SelectItem key={field.id} value={field.id}>{field.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              {fieldsError && <p role="alert" className="text-sm text-destructive">Could not load locations. Close this dialog and try again.</p>}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="restore-date">Location effective date *</Label>
+              <Input id="restore-date" type="date" required max={locationToday()}
+                value={restoreDate} onChange={(event) => setRestoreDate(event.target.value)}
+                disabled={undoMutation.isPending} data-testid="input-restore-date" />
+              <p className="text-xs text-muted-foreground">If the location differs from the last recorded field, a move will be recorded on this date.</p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="undo-reason">Reason (optional)</Label>
+              <Textarea id="undo-reason" maxLength={300} value={undoReason}
+                onChange={(event) => setUndoReason(event.target.value)} disabled={undoMutation.isPending}
+                placeholder="e.g., Wrong animal selected" data-testid="input-undo-reason" />
+            </div>
+            <div className="flex justify-end gap-2 pt-4">
+              <Button type="button" variant="outline" onClick={() => setUndoTarget(null)} disabled={undoMutation.isPending}>Cancel</Button>
+              <Button type="submit" disabled={undoMutation.isPending || fieldsLoading || !!fieldsError || !restoreFieldId || !restoreDate}
+                data-testid="button-confirm-undo">
+                {undoMutation.isPending ? "Restoring…" : "Undo and restore animal"}
               </Button>
             </div>
           </form>

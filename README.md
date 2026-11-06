@@ -54,6 +54,19 @@ Run `tests/animal-location-integrity.test.mjs` with `HERDLIST_TEST_MYSQL_CNF` to
 exercise these guarantees on temporary local MySQL tables, including rejected
 stale edits and bulk rollback. No production records are modified by the test.
 
+To correct a mistaken slaughter or sale, open **Slaughter/Sold** and choose
+**Undo slaughter** or **Undo sale** on the record. Choose the animal's current
+location and the actual date of any change to that location, then select
+**Undo and restore animal**. This removes the mistaken exit, restores Active
+status, and keeps the original record in an animal correction note. Existing
+movements are preserved; a different current field adds a dated movement.
+Grazing reports recalculate after the exit is removed. Another slaughter/sold
+record for the same animal must be reviewed before it can be restored.
+
+The admin-only POST `/api/slaughter-records/:id/undo` saves the reversal,
+location, and note in one transaction. Run `tests/slaughter-undo.test.mjs` with
+the same local MySQL configuration to test restoration and rollback.
+
 ## Technology Stack
 
 **Frontend:**
