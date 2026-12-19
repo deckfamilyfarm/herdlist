@@ -26,6 +26,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { animalStatusLabels } from "@/lib/animalStatus";
 import { useToast } from "@/hooks/use-toast";
 import { useSearch } from "wouter";
+import { animalPhotoIndexPath } from "@shared/animalPhotos";
 import {
   animalStatusEnum,
   polledStatusEnum,
@@ -41,6 +42,7 @@ import {
 type StatusFilter = "all" | AnimalStatus;
 type PolledFilter = "all" | PolledStatus;
 type BetacaseinFilter = "all" | "A2/A2" | "A1" | "Not Tested";
+type PhotoFilter = "all" | "with" | "without";
 const NO_LOCATION_ID = "__NO_LOCATION__";
 
 const normalizePolledStatus = (value: any): PolledStatus => {
@@ -81,10 +83,21 @@ export default function Animals() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active"); // default "active"
   const [betacaseinFilter, setBetacaseinFilter] = useState<BetacaseinFilter>("all");
   const [selectedTags, setSelectedTags] = useState<Set<string>>(new Set());
+  const [photoFilter, setPhotoFilter] = useState<PhotoFilter>("all");
 
   const { data: animals = [], isLoading } = useQuery<AnimalListItem[]>({
     queryKey: ["/api/animals"],
   });
+
+  const photoIndex = useQuery<string[]>({
+    queryKey: [animalPhotoIndexPath],
+    enabled: photoFilter !== "all",
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
+  const animalsWithPhotos = useMemo(() => new Set(photoIndex.data), [photoIndex.data]);
+  const photoFilterError = photoFilter !== "all" && photoIndex.isError;
+  const photoFilterLoading = photoFilter !== "all" && photoIndex.isLoading;
 
   const { data: fields = [] } = useQuery<Field[]>({
     queryKey: ['/api/fields'],
@@ -107,6 +120,7 @@ export default function Animals() {
     if (!animal) return;
     openedLink.current = key;
     setStatusFilter("all");
+    setPhotoFilter("all");
     setSearchTerm(animal.tagNumber);
     if (editFromQuery) { setEditingAnimal(animal); setDialogOpen(true); }
     else { setSelectedAnimal(animal); setDetailDialogOpen(true); }
@@ -265,6 +279,9 @@ export default function Animals() {
   const searchLower = searchTerm.trim().toLowerCase();
 
   const filteredAnimals = animals.filter((animal) => {
+    if (photoFilter !== "all" && (
+      !photoIndex.data || photoFilterError || animalsWithPhotos.has(animal.id) !== (photoFilter === "with")
+    )) return false;
     const anyAnimal = animal as any;
 
     // Normalize status: treat missing as "active", compare case-insensitively
@@ -371,7 +388,8 @@ export default function Animals() {
   useEffect(() => {
     setSelectedIds((prev) => {
       const validIds = new Set(displayAnimals.map((a) => a.id));
-      return new Set(Array.from(prev).filter((id) => validIds.has(id)));
+      const visibleSelection = Array.from(prev).filter((id) => validIds.has(id));
+      return visibleSelection.length === prev.size ? prev : new Set(visibleSelection);
     });
   }, [displayAnimals]);
 
@@ -554,6 +572,17 @@ export default function Animals() {
             <SelectItem value="steer">Steer</SelectItem>
             <SelectItem value="stag">Stag</SelectItem>
             <SelectItem value="freemartin">Freemartin</SelectItem>
+          </SelectContent>
+        </Select>
+
+        <Select value={photoFilter} onValueChange={(value) => setPhotoFilter(value as PhotoFilter)}>
+          <SelectTrigger aria-label="Filter by photos" className="w-full sm:w-40" data-testid="select-filter-photos">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Any photo status</SelectItem>
+            <SelectItem value="with">With photos</SelectItem>
+            <SelectItem value="without">Without photos</SelectItem>
           </SelectContent>
         </Select>
 
@@ -899,9 +928,14 @@ export default function Animals() {
         </div>
       </div>
 
-      {isLoading ? (
+      {photoFilterError ? (
+        <div className="flex flex-wrap items-center justify-center gap-2 p-6">
+          <p role="alert" className="text-sm text-destructive">Could not load photo status.</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => void photoIndex.refetch()}>Retry</Button>
+        </div>
+      ) : isLoading || photoFilterLoading ? (
         <div className="flex items-center justify-center h-64">
-          <p className="text-muted-foreground">Loading animals...</p>
+          <p role="status" className="text-muted-foreground">{photoFilterLoading ? "Loading photo status…" : "Loading animals…"}</p>
         </div>
       ) : (
         <AnimalTable

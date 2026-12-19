@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Camera, Trash2 } from "lucide-react";
-import { animalPhotoMaxBytes, type AnimalPhoto } from "@shared/animalPhotos";
+import { animalPhotoIndexPath, animalPhotoMaxBytes, type AnimalPhoto } from "@shared/animalPhotos";
 import { queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -60,6 +60,10 @@ export function AnimalPhotos({ animalId, tagNumber }: { animalId: string; tagNum
     queryFn: async () => (await photoRequest(url)).json(),
   });
   const photoUrl = (photo: AnimalPhoto) => `${url}/${encodeURIComponent(photo.id)}`;
+  const refreshPhotos = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey }),
+    queryClient.invalidateQueries({ queryKey: [animalPhotoIndexPath] }),
+  ]);
 
   const upload = useMutation({
     mutationFn: async (files: File[]) => {
@@ -81,14 +85,14 @@ export function AnimalPhotos({ animalId, tagNumber }: { animalId: string; tagNum
       setUploadErrors(failures);
       setProgress(failures.length === files.length ? "" : `${files.length - failures.length} photo(s) uploaded.`);
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+    onSettled: refreshPhotos,
   });
 
   const deletePhoto = useMutation({
     mutationFn: (photo: AnimalPhoto) => photoRequest(photoUrl(photo), { method: "DELETE" }),
     onSuccess: async () => {
       setRemove(null);
-      await queryClient.invalidateQueries({ queryKey });
+      await refreshPhotos();
     },
   });
 

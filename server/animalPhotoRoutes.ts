@@ -2,7 +2,24 @@ import { raw, Router, type Request, type Response } from "express";
 import { isAdmin } from "./auth";
 import { storage } from "./storage";
 import { animalPhotoMaxBytes } from "@shared/animalPhotos";
-import { AnimalPhotoError, listAnimalPhotos, readAnimalPhoto, removeAnimalPhoto, saveAnimalPhoto } from "./animalPhotoStorage";
+import { AnimalPhotoError, listAnimalPhotos, listAnimalsWithPhotos, readAnimalPhoto, removeAnimalPhoto, saveAnimalPhoto } from "./animalPhotoStorage";
+
+const handle = (action: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
+  try {
+    await action(req, res);
+  } catch (error) {
+    if (error instanceof AnimalPhotoError) {
+      res.status(error.status).json({ message: error.message });
+    } else {
+      console.error("Animal photo request failed", error);
+      res.status(502).json({ message: "Animal photo storage is unavailable. Please try again." });
+    }
+  }
+};
+
+export const animalPhotoIndexRoute = handle(async (_req, res) => {
+  res.set("Cache-Control", "private, no-store").json(await listAnimalsWithPhotos());
+});
 
 export function animalPhotoRoutes() {
   const router = Router({ mergeParams: true });
@@ -17,19 +34,6 @@ export function animalPhotoRoutes() {
       next(error);
     }
   });
-
-  const handle = (action: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
-    try {
-      await action(req, res);
-    } catch (error) {
-      if (error instanceof AnimalPhotoError) {
-        res.status(error.status).json({ message: error.message });
-      } else {
-        console.error("Animal photo request failed", error);
-        res.status(502).json({ message: "Animal photo storage is unavailable. Please try again." });
-      }
-    }
-  };
 
   router.get("/", handle(async (req, res) => {
     res.set("Cache-Control", "private, no-store").json(await listAnimalPhotos(req.params.animalId));

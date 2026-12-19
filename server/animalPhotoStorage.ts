@@ -12,7 +12,8 @@ import { animalPhotoMaxBytes } from "@shared/animalPhotos";
 
 const photoIdPattern = /^[0-9a-f]{64}_[a-zA-Z0-9_.-]{1,120}$/;
 const photoFormats = new Set(["jpeg", "png", "webp", "heif", "avif"]);
-const photoPrefix = (animalId: string) => `herdlist/animals/${animalId}/`;
+const animalPhotosPrefix = "herdlist/animals/";
+const photoPrefix = (animalId: string) => `${animalPhotosPrefix}${animalId}/`;
 let client: S3Client | undefined;
 
 export class AnimalPhotoError extends Error {
@@ -39,6 +40,21 @@ function photoStorage() {
 function photoKey(animalId: string, photoId: string) {
   if (!photoIdPattern.test(photoId)) throw new AnimalPhotoError(404, "Photo not found.");
   return photoPrefix(animalId) + photoId;
+}
+
+export async function listAnimalsWithPhotos(): Promise<string[]> {
+  const { client, Bucket } = photoStorage();
+  const animalIds = new Set<string>();
+  for await (const page of paginateListObjectsV2({ client }, { Bucket, Prefix: animalPhotosPrefix })) {
+    for (const object of page.Contents ?? []) {
+      if (!object.Key || !object.LastModified) continue;
+      const [animalId, photoId, extra] = object.Key.slice(animalPhotosPrefix.length).split("/");
+      if (animalId && photoId && extra === undefined && photoIdPattern.test(photoId)) {
+        animalIds.add(animalId);
+      }
+    }
+  }
+  return Array.from(animalIds);
 }
 
 export async function listAnimalPhotos(animalId: string): Promise<AnimalPhoto[]> {
