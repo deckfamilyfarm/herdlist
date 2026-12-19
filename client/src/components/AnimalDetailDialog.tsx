@@ -28,7 +28,7 @@ import { Calendar, Syringe, Baby, Activity, Edit } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { VaccinationFormDialog } from "./VaccinationFormDialog";
-import { AnimalPhotos } from "./AnimalPhotos";
+import { AnimalPhotos, AnimalPhotoThumbnail } from "./AnimalPhotos";
 import type { Vaccination, Event, CalvingRecord, Animal, AnimalStatus, Note, BreedingRecord, Owner, Movement, SlaughterRecord, Field } from "@shared/schema";
 import { buildAnimalHistory } from "@/lib/animalHistory";
 import { Input } from "@/components/ui/input";
@@ -300,25 +300,28 @@ export function AnimalDetailDialog({ open, onOpenChange, animal, onEdit }: Anima
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto" data-testid="dialog-animal-detail">
         <DialogHeader>
-          <div className="flex items-start justify-between">
-            <div>
-              <DialogTitle className="text-2xl flex items-center gap-3">
-                {animal.phenotype || animal.tagNumber}
-                <Badge className={getTypeColor(animal.type)}>
-                  {formatTypeLabel(animal.type)}
-                </Badge>
-                {/* ✅ Status badge */}
-                <Badge variant={statusVariant[animal.status as AnimalStatus] ?? "outline"}>
-                  {animalStatusLabels[animal.status as AnimalStatus] ?? "Active"}
-                </Badge>
-              </DialogTitle>
-              <DialogDescription className="text-sm mt-1">
-                Tag: <span className="font-readable-mono">{animal.tagNumber}</span> • {age} • {animal.sex}
-              </DialogDescription>
+          <div className="flex items-start justify-between gap-3 pr-7">
+            <div className="flex min-w-0 items-center gap-3 text-left">
+              <AnimalPhotoThumbnail animalId={animal.id} tagNumber={animal.tagNumber} />
+              <div className="min-w-0">
+                <DialogTitle className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xl">
+                  <span className="min-w-0 break-words">{animal.phenotype || animal.tagNumber}</span>
+                  <Badge className={getTypeColor(animal.type)}>
+                    {formatTypeLabel(animal.type)}
+                  </Badge>
+                  <Badge variant={statusVariant[animal.status as AnimalStatus] ?? "outline"}>
+                    {animalStatusLabels[animal.status as AnimalStatus] ?? "Active"}
+                  </Badge>
+                </DialogTitle>
+                <DialogDescription className="mt-1 text-sm">
+                  Tag: <span className="font-readable-mono">{animal.tagNumber}</span> • {age} • {animal.sex}
+                </DialogDescription>
+              </div>
             </div>
             <Button
               variant="outline"
               size="sm"
+              className="shrink-0"
               data-testid="button-edit-animal"
               onClick={() => {
                 onEdit?.();
