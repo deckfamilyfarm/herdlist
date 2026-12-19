@@ -75,6 +75,7 @@ import { locationChangeSchema, locationDateSchema, locationToday } from "../shar
 import { requireInitialLocationDate } from "./animalLocations";
 import { slaughterUndoSchema } from "../shared/slaughterUndo";
 import { grazingServiceRoutes } from "./grazingServiceRoutes";
+import { animalPhotoRoutes } from "./animalPhotoRoutes";
 import { readAnimalIssues } from "./animalIssueSource";
 import { pool } from "./db";
 import { isServiceDate, serviceToday } from "../shared/grazingServices";
@@ -160,6 +161,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
   app.use("/api/grazing-services", grazingServiceRoutes());
+  app.use("/api/animals/:animalId/photos", animalPhotoRoutes());
   app.get("/api/reports/animal-issues", isAdmin, async (_req, res) => {
     try {
       res.setHeader("Cache-Control", "no-store");

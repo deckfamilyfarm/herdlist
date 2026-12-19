@@ -28,6 +28,7 @@ import { Calendar, Syringe, Baby, Activity, Edit } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { VaccinationFormDialog } from "./VaccinationFormDialog";
+import { AnimalPhotos } from "./AnimalPhotos";
 import type { Vaccination, Event, CalvingRecord, Animal, AnimalStatus, Note, BreedingRecord, Owner, Movement, SlaughterRecord, Field } from "@shared/schema";
 import { buildAnimalHistory } from "@/lib/animalHistory";
 import { Input } from "@/components/ui/input";
@@ -331,8 +332,9 @@ export function AnimalDetailDialog({ open, onOpenChange, animal, onEdit }: Anima
         </DialogHeader>
 
         <Tabs defaultValue="overview" className="mt-4">
-          <TabsList className="grid w-full grid-cols-6">
+          <TabsList className="flex h-auto w-full flex-wrap justify-start sm:grid sm:grid-cols-7">
             <TabsTrigger value="overview" data-testid="tab-overview">Overview</TabsTrigger>
+            <TabsTrigger value="photos" data-testid="tab-photos">Photos</TabsTrigger>
             <TabsTrigger value="breeding" data-testid="tab-breeding">Breeding</TabsTrigger>
             <TabsTrigger value="notes" data-testid="tab-notes">Notes</TabsTrigger>
             <TabsTrigger value="vaccinations" data-testid="tab-vaccinations">Vaccinations</TabsTrigger>
@@ -454,6 +456,10 @@ export function AnimalDetailDialog({ open, onOpenChange, animal, onEdit }: Anima
                 </CardContent>
               </Card>
             </div>
+          </TabsContent>
+
+          <TabsContent value="photos" className="mt-4">
+            <AnimalPhotos key={animal.id} animalId={animal.id} tagNumber={animal.tagNumber} />
           </TabsContent>
 
           <TabsContent value="breeding" className="mt-4">
